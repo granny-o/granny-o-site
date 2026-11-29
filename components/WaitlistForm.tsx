@@ -1,20 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { postSignup } from "@/lib/signup-webhook";
 
 const inputClass =
   "mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-700";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Client-only: nothing is submitted over the network.
+const SAVE_ERROR = "We couldn't save this. Please try again.";
+
 export function WaitlistForm() {
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
+  const inflight = useRef(false);
 
-  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const email = String(new FormData(e.currentTarget).get("email") ?? "").trim();
+    if (inflight.current) return;
+    const form = e.currentTarget;
+    const data = new FormData(form);
+    if (String(data.get("honeypot") ?? "") !== "") {
+      setError(null);
+      setSaveError(null);
+      setDone(true);
+      return;
+    }
+    const email = String(data.get("email") ?? "").trim();
     if (!email) {
       setError("Please enter your email.");
       return;
@@ -24,6 +38,25 @@ export function WaitlistForm() {
       return;
     }
     setError(null);
+    setSaveError(null);
+    inflight.current = true;
+    setSaving(true);
+    const saved = await postSignup({
+      formType: "waitlist_or_question",
+      name: String(data.get("firstName") ?? "").trim(),
+      email,
+      phone: "",
+      zipCode: String(data.get("zip") ?? "").trim(),
+      updateChoices: data.getAll("topics").map(String),
+      message: String(data.get("message") ?? "").trim(),
+      sourceUrl: window.location.href,
+    });
+    inflight.current = false;
+    setSaving(false);
+    if (!saved) {
+      setSaveError(SAVE_ERROR);
+      return;
+    }
     setDone(true);
   }
 
@@ -43,8 +76,19 @@ export function WaitlistForm() {
       noValidate
       onSubmit={onSubmit}
       aria-labelledby="waitlist-title"
+      aria-busy={saving}
       className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm"
     >
+      <div className="sr-only">
+        <label htmlFor="wl-honeypot">honeypot</label>
+        <input
+          id="wl-honeypot"
+          name="honeypot"
+          type="text"
+          tabIndex={-1}
+          autoComplete="off"
+        />
+      </div>
       <div>
         <label htmlFor="wl-first" className="block text-sm font-medium">
           First name
@@ -112,11 +156,17 @@ export function WaitlistForm() {
         We use what you enter here only to send these updates and answer your
         message.
       </p>
+      {saveError && (
+        <p role="alert" className="text-sm font-medium text-red-700">
+          {saveError}
+        </p>
+      )}
       <button
         type="submit"
-        className="w-full rounded-full bg-amber-700 px-4 py-3 text-sm font-semibold text-white hover:bg-amber-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700"
+        disabled={saving}
+        className="w-full rounded-full bg-amber-700 px-4 py-3 text-sm font-semibold text-white hover:bg-amber-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700 disabled:cursor-not-allowed disabled:opacity-70"
       >
-        Join the waitlist
+        {saving ? "Saving..." : "Join the waitlist"}
       </button>
     </form>
   );

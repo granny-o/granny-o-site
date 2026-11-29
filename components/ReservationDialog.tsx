@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { addReservation } from "@/lib/cart-store";
 import { formatPrice, PLANTS, SPECIES } from "@/lib/catalog";
+import { postSignup } from "@/lib/signup-webhook";
 import { Modal } from "./Modal";
 import { useStoreUI } from "./StoreUI";
 
@@ -42,20 +43,42 @@ function ReservationForm({
   const plant = PLANTS.find((p) => p.id === plantId);
   const [species, setSpecies] = useState(initialSpecies ?? SPECIES[0]);
   const [qty, setQty] = useState(1);
-  const [status, setStatus] = useState<"idle" | "done" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "saving" | "done" | "error">("idle");
+  const inflight = useRef(false);
 
   if (!plant) return null;
 
-  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!plant) return;
-    // Name, email and phone stay in this form only: nothing is stored or sent.
-    const ok = addReservation(
-      plant.id,
-      Math.max(1, qty),
-      plant.hasSpecies ? species : undefined,
-    );
-    setStatus(ok ? "done" : "error");
+    if (!plant || inflight.current) return;
+    const data = new FormData(e.currentTarget);
+    if (String(data.get("honeypot") ?? "") !== "") {
+      setStatus("done");
+      return;
+    }
+    const quantity = Math.max(1, qty);
+    inflight.current = true;
+    setStatus("saving");
+    const saved = await postSignup({
+      formType: "spring_reservation",
+      name: String(data.get("name") ?? "").trim(),
+      email: String(data.get("email") ?? "").trim(),
+      phone: String(data.get("phone") ?? "").trim(),
+      zipCode: "",
+      reservedItem: plant.name,
+      species: plant.hasSpecies ? species : plant.description,
+      quantity,
+      estimatedTotal: plant.price * quantity,
+      messagenotes: "",
+      sourceUrl: window.location.href,
+    });
+    inflight.current = false;
+    if (!saved) {
+      setStatus("error");
+      return;
+    }
+    addReservation(plant.id, quantity, plant.hasSpecies ? species : undefined);
+    setStatus("done");
   }
 
   return (
@@ -95,7 +118,17 @@ function ReservationForm({
           </button>
         </div>
       ) : (
-        <form onSubmit={onSubmit} className="mt-6 space-y-4">
+        <form onSubmit={onSubmit} aria-busy={status === "saving"} className="mt-6 space-y-4">
+          <div className="sr-only">
+            <label htmlFor="res-honeypot">honeypot</label>
+            <input
+              id="res-honeypot"
+              name="honeypot"
+              type="text"
+              tabIndex={-1}
+              autoComplete="off"
+            />
+          </div>
           {plant.hasSpecies && (
             <div>
               <label htmlFor="res-species" className="block text-sm font-medium">
@@ -160,9 +193,10 @@ function ReservationForm({
           )}
           <button
             type="submit"
-            className="w-full rounded-full bg-emerald-800 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800"
+            disabled={status === "saving"}
+            className="w-full rounded-full bg-emerald-800 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 disabled:cursor-not-allowed disabled:opacity-70"
           >
-            Reserve with $0 down
+            {status === "saving" ? "Saving..." : "Reserve with $0 down"}
           </button>
         </form>
       )}
